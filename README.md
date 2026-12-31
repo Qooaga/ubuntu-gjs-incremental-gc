@@ -1,20 +1,16 @@
-# Game stutter every 10 seconds on Ubuntu 26.04 (GNOME Wayland)
+# Ubuntu GJS Incremental GC
 
-I noticed it playing **osu!lazer**. With the frame limiter set to 480 FPS, the cursor would hitch mid-jump every ten seconds or so. Changing the frame limiter and switching OpenGL renderers made no difference. I could reproduce the same microstutter in a tiny SDL3 window with the game closed.
+This project adds an optional GNOME Shell session to Ubuntu 26.04. It runs JavaScript garbage collection in smaller steps so the desktop can draw frames between them. Choose **Ubuntu Incremental GC** at login to try it, or **Ubuntu** for the standard session.
 
-On my laptop, GNOME Shell was spending 30–40 ms at a time collecting JavaScript garbage. At 120 Hz, a frame lasts 8.3 ms. [Other GNOME users have reported the same pattern](https://gitlab.gnome.org/GNOME/gnome-shell/-/issues/8227).
+## Why frame times can spike on GNOME Wayland
 
-This repo adds **Ubuntu Incremental GC** to the login screen. It gives the collector a 2 ms budget per step so GNOME can draw frames between steps. You can still pick **Ubuntu** to use the stock desktop.
+On my laptop, GNOME Shell’s main thread would pause for 30–40 ms roughly every 10 seconds. At 120 Hz, that’s about four refresh cycles. A pause in the compositor can show up as a brief stutter in any app, especially during fast motion in games.
 
-## How I tracked it down
-
-On a 118-second map I counted ten gaps longer than 25 ms between Wayland surface commits. Most were almost exactly ten seconds apart. During the stalls, samples from GNOME Shell’s main thread showed GJS and SpiderMonkey, including code that traces live objects. That timing fits the [10-second timer in GJS 1.88](https://github.com/GNOME/gjs/blob/1.88.0/gjs/context.cpp#L873-L903).
-
-With the patch, I counted **zero gaps over 25 ms** on the same map. A short SDL3 test 42 hours into the session still showed no periodic stalls. These timings measure when the client submits frames. They can't tell you when the pixels appear on screen.
-
-If you're seeing similar frame time spikes in a Linux game, check the spacing first. A regular hitch that also shows up outside the game is a good reason to profile the desktop before changing drivers.
+I reproduced the same pattern in a small SDL3 window with the game closed. CPU samples during the pauses showed GJS and SpiderMonkey tracing live objects. The timing matched the [10-second timer in GJS 1.88](https://github.com/GNOME/gjs/blob/1.88.0/gjs/context.cpp#L873-L903). [GNOME Shell issue #8227](https://gitlab.gnome.org/GNOME/gnome-shell/-/issues/8227) describes similar symptoms.
 
 ## What I tested
+
+On the same 118-second beatmap in osu!lazer, I measured ten gaps over 25 ms between Wayland surface commits before the patch and none afterwards. These timings measure frame submission, not display latency. A short SDL3 retest after 42 hours showed no periodic stalls.
 
 I ran each setting once for five minutes in a separate GNOME Shell session on the same laptop. The 2 ms setting gave me the fewest long frames. The budget is a target, so individual steps can take longer.
 
