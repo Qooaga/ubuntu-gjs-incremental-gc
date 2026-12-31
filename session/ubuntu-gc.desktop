@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Ubuntu Incremental GC
+Comment=Ubuntu with experimental GJS garbage collection in 2 ms slices
+Exec=/usr/local/lib/ubuntu-incremental-gc/login
+TryExec=/usr/local/lib/ubuntu-incremental-gc/login
+Type=Application
+DesktopNames=ubuntu;GNOME
+X-GDM-SessionRegisters=true

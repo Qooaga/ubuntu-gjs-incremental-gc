@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+umask 077
+state="$HOME/.local/state/ubuntu-gc"
+mkdir -p "$state"
+exec 9>"$state/lock"
+flock 9
+pending="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ubuntu-gc-pending"
+if [ "$#" != 1 ]; then echo "Usage: gc once|enable|off|status" >&2; exit 2; fi
+case "$1" in
+ off) rm -f -- "$state/once" "$state/persistent" "$pending"; exit 0 ;;
+ status)
+  for flag in once persistent; do
+   if [ -f "$state/$flag" ]; then echo "$flag: yes"; else echo "$flag: no"; fi
+  done
+  for mode in ubuntu ubuntu-gc; do
+   pid=$(systemctl --user show "org.gnome.Shell@$mode.service" -p MainPID --value)
+   if [ "$pid" -gt 0 ]; then grep -m1 libgjs.so "/proc/$pid/maps"; fi
+  done
+  exit 0 ;;
+esac
+test "$(id -u)" = @UID@
+cd /usr/local/lib/ubuntu-incremental-gc
+sha256sum -c checksums
+test ! -e "$pending"
+case "$1" in
+ once) rm -f "$state/persistent" ;;
+ enable) touch "$state/persistent" ;;
+ rearm)
+  test -f "$state/persistent" || exit 0
+  pid=$(systemctl --user show org.gnome.Shell@ubuntu-gc.service -p MainPID --value)
+  test "$pid" -gt 0
+  grep -Fq " $PWD/libgjs.so.0" "/proc/$pid/maps"
+  tr '\0' '\n' <"/proc/$pid/environ" | grep -Fxq 'GJS_GC_SLICE_MS=2'
+  ;;
+ *) exit 2 ;;
+esac
+touch "$state/once"

@@ -1,0 +1,12 @@
+[Unit]
+Description=Prepare next Incremental GC login after GNOME Shell is ready
+After=org.gnome.Shell@ubuntu-gc.service gnome-session-initialized.target
+Requisite=org.gnome.Shell@ubuntu-gc.service
+ConditionPathExists=%h/.local/state/ubuntu-gc/persistent
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/ubuntu-incremental-gc/gc rearm
+
+[Install]
+WantedBy=gnome-session@ubuntu-gc.target

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+if [ "$(id -u)" = @UID@ ] && [ -f "$HOME/.local/state/ubuntu-gc/once" ] && (cd /usr/local/lib/ubuntu-incremental-gc && sha256sum --status -c checksums); then
+    if /usr/bin/unlink "$HOME/.local/state/ubuntu-gc/once" && (umask 077; set -C; : >"${XDG_RUNTIME_DIR:?}/ubuntu-gc-pending"); then
+        exec /usr/bin/gnome-session --session=ubuntu-gc
+    fi
+fi
+exec /usr/bin/gnome-session --session=ubuntu

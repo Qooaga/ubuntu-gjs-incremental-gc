@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+dir=$(dirname "$0")
+# Keep the custom library confined to the compositor, never to its children.
+flag="${XDG_RUNTIME_DIR:?}/ubuntu-gc-pending"
+if [ -f "$flag" ] && /usr/bin/unlink "$flag" && [ "$(id -u)" = @UID@ ] && (cd "$dir" && /usr/bin/sha256sum --status -c checksums); then
+    export GJS_GC_SLICE_MS=2
+    export GI_TYPELIB_PATH=/usr/lib/x86_64-linux-gnu/gjs/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}
+    exec /lib64/ld-linux-x86-64.so.2 --preload "$dir/libgjs.so.0" --argv0 /usr/bin/gnome-shell /usr/bin/gnome-shell --mode=ubuntu "$@"
+fi
+echo 'Incremental GC inactive for this account or library version. Starting stock GNOME Shell.' >&2
+exec /usr/bin/gnome-shell --mode=ubuntu "$@"
