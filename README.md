@@ -1,14 +1,22 @@
-# Ubuntu GJS Incremental GC
+# Game stutter every 10 seconds on Ubuntu 26.04 (GNOME Wayland)
 
-An experimental **second login option** for Ubuntu 26.04 on Wayland. It runs GNOME Shell with a locally built GJS that splits forced garbage collection into smaller steps. The regular **Ubuntu** login stays available.
+I noticed it playing **osu!lazer**. With the frame limiter set to 480 FPS, the cursor would hitch mid-jump every ten seconds or so. Changing the frame limiter and switching OpenGL renderers made no difference. I could reproduce the same microstutter in a tiny SDL3 window with the game closed.
 
-I started investigating this after seeing a small hitch about every ten seconds in osu!lazer. A standalone SDL3 window reproduced it. During the stalls, CPU samples from the GNOME Shell main thread clustered in SpiderMonkey and GJS, including root tracing. See [GNOME Shell issue #8227](https://gitlab.gnome.org/GNOME/gnome-shell/-/issues/8227) for similar reports.
+On my laptop, GNOME Shell was spending 30–40 ms at a time collecting JavaScript garbage. At 120 Hz, a frame lasts 8.3 ms. [Other GNOME users have reported the same pattern](https://gitlab.gnome.org/GNOME/gnome-shell/-/issues/8227).
 
-**Credit:** [d101c/gjs-frame-gc](https://github.com/d101c/gjs-frame-gc/tree/f9561fdbed1a6047ee229dee67b23f5b888861c5) developed the slicing patch, benchmark and collection test. This repo adapts the patch context to GJS 1.88.0, preserves its RSS threshold and packages an opt-in Ubuntu session with recovery controls. It fetches the original patch and test by revision and SHA-256. See also [the upstream GJS work](https://gitlab.gnome.org/GNOME/gjs/-/merge_requests/1137).
+This repo adds **Ubuntu Incremental GC** to the login screen. It gives the collector a 2 ms budget per step so GNOME can draw frames between steps. You can still pick **Ubuntu** to use the stock desktop.
 
-## What changed on one laptop
+## How I tracked it down
 
-One five-minute run per mode, GNOME Shell 50.1, GJS 1.88.0, SpiderMonkey 140.8, balanced power profile. An isolated 960×600 virtual display ran at 120 Hz with a rotating actor, a target of 400 temporary widgets per second and 12 MB nominal JS ballast. A separate SDL3/OpenGL client submitted frames. [All aggregate measurements](benchmark.csv).
+On a 118-second map I counted ten gaps longer than 25 ms between Wayland surface commits. Most were almost exactly ten seconds apart. During the stalls, samples from GNOME Shell’s main thread showed GJS and SpiderMonkey, including code that traces live objects. That timing fits the [10-second timer in GJS 1.88](https://github.com/GNOME/gjs/blob/1.88.0/gjs/context.cpp#L873-L903).
+
+With the patch, I counted **zero gaps over 25 ms** on the same map. A short SDL3 test 42 hours into the session still showed no periodic stalls. These timings measure when the client submits frames. They can't tell you when the pixels appear on screen.
+
+If you're seeing similar frame time spikes in a Linux game, check the spacing first. A regular hitch that also shows up outside the game is a good reason to profile the desktop before changing drivers.
+
+## What I tested
+
+I ran each setting once for five minutes in a separate GNOME Shell session on the same laptop. The 2 ms setting gave me the fewest long frames. The budget is a target, so individual steps can take longer.
 
 | GC budget | Longest GC step | Shell intervals ≥25 ms | Longest Shell interval | Median Shell RSS |
 |---|---:|---:|---:|---:|
@@ -18,21 +26,28 @@ One five-minute run per mode, GNOME Shell 50.1, GJS 1.88.0, SpiderMonkey 140.8, 
 | 3 ms | 5 ms | 1 | 33.5 ms | 239 MiB |
 | 4 ms | 5 ms | 1 | 29.6 ms | 237 MiB |
 
-Shell intervals came from BEFORE_REDRAW callbacks. GC steps came from JS_GC_PROFILE. The CSV counts warnings from the benchmark extension accessing disposed widgets at teardown separately. There were no such errors during the timed workload.
+<details>
+<summary>Benchmark setup and measurements</summary>
 
-On the same 118-second map, Wayland submission gaps over 25 ms fell from 10 to 0. A short SDL3 retest after 42 hours still showed no periodic stalls. These are observations from one machine. Session age and background load varied. Submission times do not measure display latency. The 2 ms budget is a target, and a long GC step is still possible. Sliced collections skip compaction, so watch memory over time.
+GNOME Shell 50.1, GJS 1.88.0, SpiderMonkey 140.8, balanced power profile. The test rotated an actor on a 960×600 virtual display at 120 Hz, kept about 12 MB of JavaScript objects alive and created and destroyed up to 400 widgets per second. A separate SDL3/OpenGL client submitted frames.
 
-## Before trying it
+I measured Shell intervals between `BEFORE_REDRAW` callbacks and GC steps with `JS_GC_PROFILE`. The [full results](benchmark.csv) include CPU use, memory and client timings. The test extension logged warnings when it tried to access widgets during shutdown, after measurement ended.
 
-- Target: Ubuntu **26.04 amd64**, GDM, Wayland, GNOME Shell 50.1, **libgjs0 1.88.0-1**, systemd user services. Other versions are untested. The installer checks the OS, architecture, GJS package and key paths.
-- A compositor crash can end your session and lose unsaved work. Save work and make sure you can sign in on a TTY (Ctrl+Alt+F3) before testing. Avoid automatic login.
-- The reported runs used the original local integration. The portable installer here was tested in a staging directory. A full login with this exact installer on another machine remains unverified.
-- Inspect the scripts and downloaded source before granting root access. Use a private checkout you control. Checksums detect changes, they cannot establish trust in a modified checkout.
-- The installer adds a system-wide GDM entry for one designated user. Other users fall back to Ubuntu. It refuses to overwrite an existing integration. No system libraries, Ubuntu session files or global loader settings are replaced.
+Session age and background load varied. The patch skips compaction during sliced collections, so keep an eye on memory in long sessions.
 
-## Build and test as your desktop user
+</details>
 
-Install build dependencies from Ubuntu first. These commands assume GNOME Shell and GJS are already installed.
+## Before you try it
+
+**Save your work.** A GNOME Shell crash on Wayland can end your session. Check that you can sign in from a text console with **Ctrl+Alt+F3** and turn off automatic login before testing. [Recovery instructions](#recovery-and-removal).
+
+The installer requires **Ubuntu 26.04 on x86-64** with **`libgjs0` version `1.88.0-1`**. I used GDM, Wayland and systemd user services. Check your package with `dpkg-query -W libgjs0`.
+
+I used a local setup for the measurements above. The installer in this repo passed a staged install and removal test. I haven't verified a full login with it on a second machine.
+
+## Build and test
+
+Run these commands from a fresh checkout as your usual desktop user. Review the scripts before running them, especially anything you run with `sudo`.
 
 ```sh
 sudo apt install build-essential meson ninja-build pkg-config curl patch xz-utils \
@@ -42,9 +57,9 @@ sudo apt install build-essential meson ninja-build pkg-config curl patch xz-util
 python3 tests/check.py
 ```
 
-The build requires a fresh build directory. It only compiles libgjs, uses Ubuntu's GjsPrivate typelib, checks exported symbol names and runs the upstream WeakRef smoke test. Inspect build/adapted.patch. No binary is distributed here.
+[build.sh](build.sh) downloads the GJS source, patch and test, verifies their SHA-256 hashes and builds just `libgjs`. It compares exported symbol names with Ubuntu’s library and checks that the collector frees 200 test objects. You can inspect the resulting patch in `build/adapted.patch`.
 
-## Install and try one login
+## Try one login
 
 ```sh
 sudo python3 -I install.py install
@@ -52,34 +67,38 @@ systemctl --user daemon-reload
 /usr/local/lib/ubuntu-incremental-gc/gc once
 ```
 
-Log out, select your account and use the gear menu to choose **Ubuntu Incremental GC**. After logging in:
+Log out, select your account and choose **Ubuntu Incremental GC** from the gear menu. Once you're back in, check which library GNOME Shell loaded.
 
 ```sh
 /usr/local/lib/ubuntu-incremental-gc/gc status
 ```
 
-Look for /usr/local/lib/ubuntu-incremental-gc/libgjs.so.0 in the running process. The once flag should already be gone. The custom launcher uses the dynamic loader's --preload for Shell only. It sets GJS_GC_SLICE_MS=2. If a checked library or GNOME Shell changes, the next login falls back to stock. Rebuild and revalidate before trying again.
+Look for `/usr/local/lib/ubuntu-incremental-gc/libgjs.so.0`. Seeing `once: no` is normal after login. The launcher already used the flag.
 
-## Optional recurring use
+The new menu entry is visible to everyone, but only the account that ran the installer through `sudo` can use the patch. The launcher loads the library into GNOME Shell alone. It leaves Ubuntu’s system libraries and original session files untouched.
 
-Run only after a successful trial:
+## Keep using it
+
+After a successful trial, run these commands to enable the patch for future logins through **Ubuntu Incremental GC**.
 
 ```sh
 systemctl --user enable ubuntu-gc-rearm.service
 /usr/local/lib/ubuntu-incremental-gc/gc enable
 ```
 
-The service checks the running Shell's mapped library and budget after startup, then arms the next selected experimental login. A failed startup consumes the one-shot flag. A crash later in the session can happen after rearming. You can always select **Ubuntu** directly.
+The service checks the running Shell’s library and GC budget before enabling the next login. If startup fails before that check, the next login uses stock Ubuntu. A later crash can leave the next trial enabled.
+
+If a checked library or GNOME Shell changes after an update, the launcher falls back to stock. Check compatibility before rebuilding. The installer refuses to overwrite an existing setup.
 
 ## Recovery and removal
 
-From your account, including a TTY, cancel the next experimental login without sudo:
+Choose **Ubuntu** at login to get back to the regular desktop. To cancel the next experimental login, run this from your account, including from a text console.
 
 ```sh
 /usr/local/lib/ubuntu-incremental-gc/gc off
 ```
 
-Choose **Ubuntu** at the next login. Once back in the regular desktop, from this checkout:
+To uninstall, log into **Ubuntu** and run these commands from the checkout.
 
 ```sh
 systemctl --user disable ubuntu-gc-rearm.service
@@ -87,4 +106,8 @@ sudo python3 -I install.py remove
 systemctl --user daemon-reload
 ```
 
-The removal command targets the additional GDM entry, GNOME session definition, two user-unit drop-ins, rearm service and dedicated library directory. It does not remove build dependencies or your checkout. The empty state directory and lock file may remain under ~/.local/state/ubuntu-gc.
+This removes the extra session, its service files and the custom library. Your checkout, build dependencies and the lock file under `~/.local/state/ubuntu-gc` stay in place.
+
+## Credits
+
+[d101c/gjs-frame-gc](https://github.com/d101c/gjs-frame-gc/tree/f9561fdbed1a6047ee229dee67b23f5b888861c5) provides the slicing patch, benchmark and collection test. This repo adapts the patch to GJS 1.88.0, keeps its original memory threshold and adds the Ubuntu login and recovery scripts. See also [the upstream GJS work](https://gitlab.gnome.org/GNOME/gjs/-/merge_requests/1137).
